@@ -160,11 +160,9 @@ PG_HOST="$(
     | python3 -c "import sys,json; print(json.load(sys.stdin)['status']['hosts']['host'])"
 )"
 
-# Resolve the project UUID (`uid`) — the `resources.json` `lakebase_project_id`
-# field and the workspace UI link (`/lakebase/projects/<uid>`) route by the UUID,
-# NOT the slug/name. `$PROJECT_ID` above is the SLUG. Emit both, explicitly
-# labeled, so the exact right value lands in resources.json (the #1 mistake here
-# is recording the slug where the UUID belongs → a 404 on "Open Lakebase").
+# Resolve the project UUID (`uid`) — the workspace UI link
+# (`/lakebase/projects/<uid>`) routes by the UUID, NOT the slug/name.
+# `$PROJECT_ID` above is the SLUG (used by CLI + DAB resource paths).
 PROJECT_UID="$(
     databricks postgres get-project "projects/$PROJECT_ID" "${PROFILE_FLAG[@]}" -o json 2>/dev/null \
     | python3 -c "import sys,json; print(json.load(sys.stdin).get('uid',''))" 2>/dev/null
@@ -172,20 +170,15 @@ PROJECT_UID="$(
 
 cat <<EOF
 
-[setup-db] done. Use these values for your .env / app config:
+[setup-db] done. Use these values for your .env / bundle variables:
 
-  LAKEBASE_PROJECT_ID=$PROJECT_ID   # (this is the SLUG — used by CLI + resource paths)
+  LAKEBASE_PROJECT_ID=$PROJECT_ID   # (SLUG — used by CLI + DAB resource paths)
   LAKEBASE_ENDPOINT=$BRANCH_PATH/endpoints/primary
   PGHOST=$PG_HOST
   PGDATABASE=$DB_NAME
+  # Project UI link UUID: $PROJECT_UID
 
   # Database resource path (for the App's bundle \`postgres\` binding):
   $BRANCH_PATH/databases/$DB_ID
-
-[setup-db] Record these in resources.json created_resources (see app.md):
-  lakebase_project_id   = $PROJECT_UID   # ← the UUID (uid) — powers the /lakebase/projects/<uid> UI link
-  lakebase_project_slug = $PROJECT_ID   # ← the slug/name — for CLI + DAB paths
-  # If the uid above is blank, resolve it with:
-  #   databricks postgres get-project "projects/$PROJECT_ID" -o json | jq -r '.uid'
 
 EOF

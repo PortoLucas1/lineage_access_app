@@ -160,8 +160,7 @@ PG_TOKEN="$(
 PG_USER="$(databricks current-user me "${PROFILE_FLAG[@]}" -o json \
     | python3 -c "import sys,json; print(json.load(sys.stdin)['userName'])")"
 
-PGPASSWORD="$PG_TOKEN" psql -h "$PG_HOST" -p 5432 -U "$PG_USER" \
-    -d "$DB_NAME" --set=sslmode=require -v ON_ERROR_STOP=1 <<EOF
+read -r -d '' GRANT_SQL <<EOF || true
 -- CREATE on the database so the app can make new schemas itself.
 GRANT CREATE ON DATABASE "$DB_NAME" TO "$SP_ROLE";
 
@@ -172,9 +171,9 @@ GRANT ALL ON ALL SEQUENCES IN SCHEMA public TO "$SP_ROLE";
 ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON TABLES TO "$SP_ROLE";
 ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON SEQUENCES TO "$SP_ROLE";
 
--- The app uses three of its own schemas: \`app\` (Drizzle tables — the
--- Delta→Lakebase mirror), \`appkit\` (AppKit's PersistentStorage cache), and
--- \`drizzle\` (Drizzle's migration-tracking table). The SP creates + OWNS these
+-- The app uses three of its own schemas: app (Drizzle tables — the
+-- Delta→Lakebase mirror), appkit (AppKit's PersistentStorage cache), and
+-- drizzle (Drizzle's migration-tracking table). The SP creates + OWNS these
 -- itself on first boot (it has GRANT CREATE ON DATABASE above). We must NOT try
 -- to create/alter/drop them AS the connecting user — that fails with "must be
 -- owner" / "must be able to SET ROLE" because we're neither the owner nor a
@@ -198,5 +197,43 @@ BEGIN
   END LOOP;
 END \$\$;
 EOF
+
+if command -v psql >/dev/null 2>&1; then
+    PGPASSWORD="$PG_TOKEN" psql -h "$PG_HOST" -p 5432 -U "$PG_USER" \
+        -d "$DB_NAME" --set=sslmode=require -v ON_ERROR_STOP=1 <<< "$GRANT_SQL"
+else
+    # Fallback when psql isn't installed: use node + pg from app/node_modules.
+    SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+    APP_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
+    if [[ ! -d "$APP_DIR/node_modules/pg" ]]; then
+        echo "[grant] ERROR: neither psql nor app/node_modules/pg is available." >&2
+        echo "[grant]   Install psql or run 'npm --prefix app install' first." >&2
+        exit 1
+    fi
+    echo "[grant] psql not found — executing grants via node + pg"
+    PGHOST="$PG_HOST" PGPORT=5432 PGUSER="$PG_USER" PGPASSWORD="$PG_TOKEN" \
+    PGDATABASE="$DB_NAME" GRANT_SQL="$GRANT_SQL" APP_DIR="$APP_DIR" \
+    node -e '
+      const { createRequire } = require("module");
+      const req = createRequire(process.env.APP_DIR + "/package.json");
+      const { Client } = req("pg");
+      (async () => {
+        const client = new Client({
+          host: process.env.PGHOST,
+          port: Number(process.env.PGPORT || 5432),
+          user: process.env.PGUSER,
+          password: process.env.PGPASSWORD,
+          database: process.env.PGDATABASE,
+          ssl: { rejectUnauthorized: false },
+        });
+        await client.connect();
+        try {
+          await client.query(process.env.GRANT_SQL);
+        } finally {
+          await client.end();
+        }
+      })().catch((e) => { console.error("[grant] SQL error:", e.message || e); process.exit(1); });
+    '
+fi
 
 echo "[grant] done."

@@ -114,10 +114,8 @@ export type TerraformBaseline = {
 type AppConfig = {
   /** Pinned MLflow experiment id, used by AppHeader's "Experiment" link. */
   mlflowExperimentId: string | null;
-  /** Auto-created experiment that holds the agent's traces. The chat's
-   * "View trace" deep-link points here. See server/server.ts. */
+  /** Auto-created experiment that holds the agent's traces. */
   agentMlflowExperimentId: string | null;
-  dashboardId: string;
   branding: { appName: string };
   ucExplorer: {
     defaultCatalog: string;
@@ -158,8 +156,6 @@ export type ResourceEntry = { id: string; url: string };
 /** All workspace resources exposed by /api/resources. Keys map 1:1 to
  *  the buildResources() table in server/routes/config.ts. */
 export type WorkspaceResources = {
-  dashboard:     ResourceEntry;
-  genie:         ResourceEntry;
   pipeline:      ResourceEntry;
   warehouse:     ResourceEntry;
   lakebase:      ResourceEntry;

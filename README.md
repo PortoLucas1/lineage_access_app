@@ -103,8 +103,7 @@ Until External Lineage is registered in the workspace, the Hub can still draw th
 
 - Databricks CLI (tested with **v1.17.0**), with a profile authenticated to the target workspace: `databricks auth login --host <workspace-url> --profile <PROFILE>`. Every command below passes `-p <PROFILE>`; nothing selects a profile automatically.
 - A SQL warehouse, and `CREATE SCHEMA` on the catalog you deploy into.
-- Node.js 20+ only if you run the UI locally.
-- `psql` only for the optional Lakebase path.
+- Node.js 20+ (used by `bundle deploy` to build the app, and by the optional Lakebase grant script if `psql` is not installed).
 - Terraform 1.5+ only if you manage the grant baseline.
 
 `workspace_id` is the number in the workspace URL (`?o=<id>`) or in the app URL (`…-<id>.<region>.databricksapps.com`).
@@ -154,8 +153,8 @@ databricks bundle deploy -t dev-lakebase -p <PROFILE> \
 databricks bundle run lineage_access_setup -t dev-lakebase -p <PROFILE> \
   --var catalog=<CATALOG> --var warehouse_id=<WAREHOUSE_ID> --var workspace_id=<WORKSPACE_ID>
 
-# 3. Let the app's service principal connect to the database (needs psql).
-./app/scripts/lakebase_grant_app_credential.sh \
+# 3. Let the app's service principal connect to the database (uses psql or falls back to node + pg).
+DATABRICKS_CONFIG_PROFILE=<PROFILE> ./app/scripts/lakebase_grant_app_credential.sh \
   --app-name lineage-access-hub --project-id lineage-access-hub --db-name lineage_access
 
 # 4. Start the app.

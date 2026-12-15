@@ -88,14 +88,8 @@ import { isTrackedPagePath, trackView } from './lib/tracker.js';
 // ============================================================================
 
 type AppConfig = {
-  /** MAS serving-endpoint name. Set this OR `genieSpaceId` (one of the
-   * two) — the agent registers `ask_mas` if this is set, `ask_genie`
-   * otherwise. See server/agent/tools/{mas,genie}.ts. */
+  /** MAS serving-endpoint name (optional). */
   masEndpointName?: string;
-  /** Genie space ID (32-char hex). Set this OR `masEndpointName`.
-   * The two are mutually-exclusive in the default template — if your
-   * demo really needs both, edit makeTools() to register both factories. */
-  genieSpaceId?: string;
   /** Pinned MLflow experiment id, used by AppHeader's "Experiment" link.
    * Optional — most demos rely on `agentMlflowExperimentPath` below to
    * auto-create a per-app experiment instead of pinning a legacy one. */
@@ -121,7 +115,6 @@ type AppConfig = {
    * too. See `lib/mlflow.ts` for the bootstrap. */
   agentMlflowExperimentPath?: string;
   agentModel?: string;
-  dashboardId: string;
   /** Workspace resource ids/paths surfaced by /api/resources. Leave any
    * field empty to mark the corresponding tile inert (no deep-link).
    * The server composes URLs from these + DATABRICKS_HOST. */
@@ -185,11 +178,9 @@ const tablesSchema = z.object({
 const appConfigSchema = z
   .object({
     masEndpointName: z.string().optional(),
-    genieSpaceId: z.string().optional(),
     mlflowExperimentId: z.string().optional(),
     agentMlflowExperimentPath: z.string().optional(),
     agentModel: z.string().optional(),
-    dashboardId: z.string(),
     pipelineId: z.string().optional(),
     warehouseId: z.string().optional(),
     kaEndpointName: z.string().optional(),
@@ -316,7 +307,6 @@ function loadAppConfig(): AppConfig {
   }
 
   const errorPlaceholders: Array<[string, string | undefined]> = [
-    ['dashboardId', result.data.dashboardId],
     ['branding.appName', result.data.branding?.appName],
     ['data.catalog', result.data.data?.catalog],
     ['data.schema', result.data.data?.schema],
@@ -538,11 +528,6 @@ await createApp({
     appConfig,
     getAgentExperimentId: () => null,
   });
-  if (!appConfig.genieSpaceId) {
-    console.warn(
-      '[boot] config.genieSpaceId is empty — Genie-backed features will not be available. Set GENIE_SPACE_ID in .env (or the DAB) once the Genie space exists.',
-    );
-  }
   registerLineageRoutes(app, { db });
   registerUnityCatalogRoutes(app);
   registerPermissionRoutes(app);

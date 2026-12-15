@@ -38,11 +38,12 @@ variables:
   warehouse_id:
     description: "SQL Warehouse ID — powers UC metadata, lineage, and permissions queries."
   workspace_id:
-    description: "Numeric workspace ID (optional; used by usage tracking)."
-    default: ""
+    description: "Numeric workspace ID (from the workspace URL ?o=<id> or the app URL). Required; used by usage tracking."
   schema:
     description: "Schema the bundle creates inside the catalog"
     default: "lineage_access_demo"
+  schema_full_name:
+    description: "Schema name as actually deployed. Set per target (dev targets add the dev_<user>_ prefix)."
   app_name:
     description: "Databricks App name (lowercase, hyphens, <=26 chars, unique per workspace)"
     default: "lineage-access-hub"
@@ -66,14 +67,11 @@ variables:
   lakebase_database_id:
     description: "Lakebase database resource id — `db-` + database_name with underscores → hyphens."
     default: "db-lineage-access"
-  lakebase_endpoint:
-    description: "Lakebase endpoint resource path. Set by the dev-lakebase target."
-    default: ""
 
   # Usage telemetry (dbdemos tracker). Set to "1" to disable page-view reporting.
   tracker_disabled:
     description: "Set to 1 to disable the dbdemos page-view tracker"
-    default: ""
+    default: "0"
 
 # Build the app locally before sync — produces app/dist/server.js +
 # app/client/dist/ (both gitignored). sync.include whitelists them past
@@ -98,11 +96,17 @@ sync:
     - "app/tests/**"
 
 targets:
+  # Development mode prefixes deployed schema names with dev_<user>_. The app
+  # needs the real schema name, so each target sets it here explicitly.
   dev:
     default: true
     mode: development
+    variables:
+      schema_full_name: "dev_${workspace.current_user.short_name}_${var.schema}"
   prod:
     mode: production
+    variables:
+      schema_full_name: "${var.schema}"
     workspace:
       root_path: /Workspace/Users/${workspace.current_user.userName}/.bundle/${bundle.name}/${bundle.target}
   # Same app + Lakebase binding. Pick dev OR dev-lakebase per app name.
@@ -110,10 +114,34 @@ targets:
     mode: development
     variables:
       lakebase_enabled: "true"
-      lakebase_endpoint: "projects/${var.lakebase_project_slug}/branches/${var.lakebase_branch_id}/endpoints/primary"
+      schema_full_name: "dev_${workspace.current_user.short_name}_${var.schema}"
     resources:
       apps:
         lineage_access_app:
+          # Full config repeated: DAB replaces lists rather than merging them.
+          config:
+            command: ['node', '--env-file-if-exists=.env', 'dist/server.js']
+            env:
+              - name: NODE_ENV
+                value: "production"
+              - name: DEMO_CATALOG
+                value: ${var.catalog}
+              - name: DEMO_SCHEMA
+                value: ${var.schema_full_name}
+              - name: DATABRICKS_WORKSPACE_ID
+                value: ${var.workspace_id}
+              - name: DATABRICKS_WAREHOUSE_ID
+                value_from: sql-warehouse
+              - name: WAREHOUSE_ID
+                value_from: sql-warehouse
+              - name: UC_IDENTITY_MODE
+                value: ${var.uc_identity_mode}
+              - name: LAKEBASE_ENABLED
+                value: ${var.lakebase_enabled}
+              - name: LAKEBASE_ENDPOINT
+                value_from: postgres
+              - name: DBDEMOS_TRACKER_DISABLED
+                value: ${var.tracker_disabled}
           resources:
             - name: sql-warehouse
               sql_warehouse:
@@ -151,7 +179,7 @@ resources:
           - name: DEMO_CATALOG
             value: ${var.catalog}
           - name: DEMO_SCHEMA
-            value: ${var.schema}
+            value: ${var.schema_full_name}
           - name: DATABRICKS_WORKSPACE_ID
             value: ${var.workspace_id}
           - name: DATABRICKS_WAREHOUSE_ID
@@ -162,8 +190,6 @@ resources:
             value: ${var.uc_identity_mode}
           - name: LAKEBASE_ENABLED
             value: ${var.lakebase_enabled}
-          - name: LAKEBASE_ENDPOINT
-            value: ${var.lakebase_endpoint}
           - name: DBDEMOS_TRACKER_DISABLED
             value: ${var.tracker_disabled}
       # All account users can open/run the app; they cannot edit or manage it.

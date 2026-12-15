@@ -14,6 +14,7 @@ import {
   getUcKpis,
   getUcLineageNeighborhood,
   isUcFullName,
+  listUcAssets,
 } from '../uc/lineage.js';
 import { getUcGrantComparison } from '../uc/permissions.js';
 import { getBiAssetGrants, getCachedBiAsset, isBiAssetId } from '../uc/bi-consumers.js';
@@ -37,15 +38,21 @@ function intParam(v: unknown, fallback: number, max: number): number {
   return Math.min(Math.floor(n), max);
 }
 
-export function registerLineageRoutes(app: Application, deps: { db: AppDb }): void {
+/**
+ * `db` is null when Lakebase is not bound (LAKEBASE_ENABLED !== 'true'). In that
+ * mode every UC-named asset is served live from Unity Catalog, and anything that
+ * only exists in the Lakebase mirror returns an empty result instead of a 500.
+ */
+export function registerLineageRoutes(app: Application, deps: { db: AppDb | null }): void {
   const { db } = deps;
 
   app.get('/api/assets', async (req, res) => {
-    const rows = await listAssets(db, {
+    const opts = {
       search: strParam(req.query.search),
       type: strParam(req.query.type),
       limit: intParam(req.query.limit, 500, 2000),
-    });
+    };
+    const rows = db ? await listAssets(db, opts) : await listUcAssets(req, opts);
     res.json(rows);
   });
 
@@ -54,7 +61,7 @@ export function registerLineageRoutes(app: Application, deps: { db: AppDb }): vo
       ? getCachedBiAsset(req.params.id)
       : isUcFullName(req.params.id)
         ? await getUcAsset(req, req.params.id)
-        : await getAsset(db, req.params.id);
+        : db ? await getAsset(db, req.params.id) : null;
     if (!row) {
       res.status(404).json({ error: 'asset not found' });
       return;
@@ -70,7 +77,7 @@ export function registerLineageRoutes(app: Application, deps: { db: AppDb }): vo
       }
       const rows = isUcFullName(req.params.id)
         ? await getUcGrantComparison(req, req.params.id)
-        : await getGrantsForAsset(db, req.params.id);
+        : db ? await getGrantsForAsset(db, req.params.id) : [];
       res.json(rows);
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
@@ -83,14 +90,18 @@ export function registerLineageRoutes(app: Application, deps: { db: AppDb }): vo
     const hops = intParam(req.query.hops, 2, 4);
     const graph = isUcFullName(req.params.id)
       ? await getUcLineageNeighborhood(req, req.params.id, hops)
-      : await getLineageNeighborhood(db, req.params.id, hops);
+      : db
+        ? await getLineageNeighborhood(db, req.params.id, hops)
+        : { seed: null, assets: [], edges: [] };
     res.json(graph);
   });
 
   app.get('/api/lineage/:id/kpis', async (req, res) => {
     const kpis = isUcFullName(req.params.id)
       ? await getUcKpis(req, req.params.id)
-      : await getKpis(db, req.params.id);
+      : db
+        ? await getKpis(db, req.params.id)
+        : { governedAssets: 0, newEdges30d: 0, piiPrincipals: 0 };
     res.json(kpis);
   });
 
@@ -102,7 +113,9 @@ export function registerLineageRoutes(app: Application, deps: { db: AppDb }): vo
     }
     const cl = isUcFullName(req.params.id)
       ? await getUcColumnLineage(req, req.params.id)
-      : await getColumnLineage(db, req.params.id);
+      : db
+        ? await getColumnLineage(db, req.params.id)
+        : { assetId: req.params.id, columns: [], edges: [], neighborColumns: [] };
     res.json(cl);
   });
 }

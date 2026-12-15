@@ -1,49 +1,79 @@
-# Databricks Asset Bundle — Lineage & Access Console.
+# Databricks Asset Bundle — Lineage & Access Hub.
 #
-# Re-creates the whole demo on ANY workspace: a UC schema, the synthetic
-# governance graph, an AI/BI dashboard, a Genie space, and the Lakebase-backed
-# Databricks App. Simple demo — no SDP pipeline, no ML, no KA/MAS.
+# Deploys the Databricks App (and optional demo schema/data + UC grants).
+# No Genie space, no AI/BI dashboard, no post-deploy finalize script needed.
 #
-# ── 5-command deploy (the user runs these; authoring only here) ────────────
-#   1. ./app/scripts/lakebase_setup_db.sh --db-name dbgen_lineage_access
-#   2. databricks bundle deploy --var catalog=solution_builder --var schema=demo_lineage_access_for_every_team_b89e91 --var warehouse_id=<id>
-#   3. databricks bundle run lineage_access_setup --var catalog=… --var schema=… --var warehouse_id=<id>
-#   4. ./app/scripts/lakebase_grant_app_credential.sh --app-name dbgen-lineage-access --project-id dbdemos-asset-generator --db-name dbgen_lineage_access
-#   5. ./app/scripts/finalize_app.sh
+# Two deployment modes, chosen by TARGET:
+#   dev            (default) — UC-only. No Lakebase, no Postgres. Recommended.
+#   dev-lakebase             — same app + Lakebase (Postgres) binding for
+#                              activity feed and demo mirror/reset.
 #
-# The Genie space id only exists AFTER the setup job runs, so the app env is
-# assembled by finalize_app.sh (step 5) from export_resources' exit JSON — not
-# baked at deploy time. See dab_instructions.md.
+# ── Deploy (UC-only, default) ──────────────────────────────────────────────
+#   databricks bundle deploy -p <PROFILE> \
+#     --var catalog=<CATALOG> --var warehouse_id=<WAREHOUSE_ID>
+#   databricks bundle run lineage_access_setup -p <PROFILE> \
+#     --var catalog=<CATALOG> --var warehouse_id=<WAREHOUSE_ID>
+#   databricks bundle run lineage_access_app -p <PROFILE> \
+#     --var catalog=<CATALOG> --var warehouse_id=<WAREHOUSE_ID>
+#
+# ── Deploy (with Lakebase) ─────────────────────────────────────────────────
+#   ./app/scripts/lakebase_setup_db.sh --project-id lineage-access-hub --db-name lineage_access
+#   databricks bundle deploy -t dev-lakebase -p <PROFILE> \
+#     --var catalog=<CATALOG> --var warehouse_id=<WAREHOUSE_ID>
+#   databricks bundle run lineage_access_setup -t dev-lakebase -p <PROFILE> \
+#     --var catalog=<CATALOG> --var warehouse_id=<WAREHOUSE_ID>
+#   ./app/scripts/lakebase_grant_app_credential.sh \
+#     --app-name lineage-access-hub --project-id lineage-access-hub --db-name lineage_access
+#   databricks bundle run lineage_access_app -t dev-lakebase -p <PROFILE> \
+#     --var catalog=<CATALOG> --var warehouse_id=<WAREHOUSE_ID>
 
 bundle:
   name: lineage_access
 
 variables:
+  # Required — no defaults, so a new workspace gets a clear "missing variable"
+  # error instead of silently targeting someone else's catalog.
   catalog:
-    description: "Unity Catalog for demo resources"
-    default: "solution_builder"
-  schema:
-    description: "Schema within the catalog (created by this bundle)"
-    default: "demo_lineage_access_for_every_team_b89e91"
+    description: "Unity Catalog where the demo schema is created (you need CREATE SCHEMA on it)"
   warehouse_id:
-    description: "SQL Warehouse ID — powers the dashboard, Genie, and app analytics"
-
-  # ── App + Lakebase ────────────────────────────────────────────────────
+    description: "SQL Warehouse ID — powers UC metadata, lineage, and permissions queries."
+  workspace_id:
+    description: "Numeric workspace ID (optional; used by usage tracking)."
+    default: ""
+  schema:
+    description: "Schema the bundle creates inside the catalog"
+    default: "lineage_access_demo"
   app_name:
-    description: "Workspace app name (must be unique per workspace)"
-    default: "dbgen-lineage-access"
+    description: "Databricks App name (lowercase, hyphens, <=26 chars, unique per workspace)"
+    default: "lineage-access-hub"
+  uc_identity_mode:
+    description: "Identity policy for UC reads: app_then_user (default), user_then_app, user_only, or app_only."
+    default: "app_then_user"
+
+  # ── Lakebase (optional; only the dev-lakebase target turns it on) ────────
+  lakebase_enabled:
+    description: "'true' only when the Postgres binding exists. Set by the dev-lakebase target."
+    default: "false"
   lakebase_project_slug:
-    description: "Lakebase project SLUG (human name, not the UUID) — resolves resource paths."
-    default: "dbdemos-asset-generator"
+    description: "Lakebase project SLUG (human name). Created by lakebase_setup_db.sh."
+    default: "lineage-access-hub"
   lakebase_branch_id:
-    description: "Lakebase branch within the project"
+    description: "Lakebase branch"
     default: "production"
   lakebase_database_name:
-    description: "Postgres database name."
-    default: "dbgen_lineage_access"
+    description: "Postgres database name"
+    default: "lineage_access"
   lakebase_database_id:
     description: "Lakebase database resource id — `db-` + database_name with underscores → hyphens."
-    default: "db-dbgen-lineage-access"
+    default: "db-lineage-access"
+  lakebase_endpoint:
+    description: "Lakebase endpoint resource path. Set by the dev-lakebase target."
+    default: ""
+
+  # Usage telemetry (dbdemos tracker). Set to "1" to disable page-view reporting.
+  tracker_disabled:
+    description: "Set to 1 to disable the dbdemos page-view tracker"
+    default: ""
 
 # Build the app locally before sync — produces app/dist/server.js +
 # app/client/dist/ (both gitignored). sync.include whitelists them past
@@ -61,11 +91,8 @@ sync:
     - "app/config/.declared-grants.json"
   exclude:
     - "app/node_modules/**"
-    - "app/.venv/**"
     - "app/.env"
     - "app/.env.*"
-    - "app/.preview.pgid"
-    - "app/.DS_Store"
     - "app/playwright-report/**"
     - "app/test-results/**"
     - "app/tests/**"
@@ -78,6 +105,25 @@ targets:
     mode: production
     workspace:
       root_path: /Workspace/Users/${workspace.current_user.userName}/.bundle/${bundle.name}/${bundle.target}
+  # Same app + Lakebase binding. Pick dev OR dev-lakebase per app name.
+  dev-lakebase:
+    mode: development
+    variables:
+      lakebase_enabled: "true"
+      lakebase_endpoint: "projects/${var.lakebase_project_slug}/branches/${var.lakebase_branch_id}/endpoints/primary"
+    resources:
+      apps:
+        lineage_access_app:
+          resources:
+            - name: sql-warehouse
+              sql_warehouse:
+                id: ${var.warehouse_id}
+                permission: CAN_USE
+            - name: postgres
+              postgres:
+                branch: projects/${var.lakebase_project_slug}/branches/${var.lakebase_branch_id}
+                database: projects/${var.lakebase_project_slug}/branches/${var.lakebase_branch_id}/databases/${var.lakebase_database_id}
+                permission: CAN_CONNECT_AND_CREATE
 
 resources:
   # ── Schema ────────────────────────────────────────────────────────────
@@ -87,33 +133,44 @@ resources:
       catalog_name: ${var.catalog}
       comment: "Governance graph — assets, lineage edges, access grants, plus column-level lineage (gold_columns / gold_column_lineage)."
 
-  # ── Dashboard ───────────────────────────────────────────────────────────
-  # dataset_catalog / dataset_schema rebind the embedded bare-table queries
-  # per-target. Requires CLI v0.283.0+.
-  dashboards:
-    lineage_access_dashboard:
-      display_name: "[${bundle.target}] Lineage & Access"
-      file_path: ./src/dashboard/dashboard.json
-      warehouse_id: ${var.warehouse_id}
-      dataset_catalog: ${resources.schemas.lineage_access_schema.catalog_name}
-      dataset_schema: ${resources.schemas.lineage_access_schema.name}
-
   # ── Databricks App ──────────────────────────────────────────────────────
   apps:
     lineage_access_app:
       name: ${var.app_name}
-      description: "Lineage & Access Console — lineage graph explorer (click to focus, expand for column-level lineage) + access panel + Genie-backed remediation agent."
+      description: "Lineage & Access Hub — Unity Catalog lineage explorer, BI consumers, and effective permissions mapping."
       source_code_path: ./app
       lifecycle:
         prevent_destroy: true
+      # Runtime env, bundle-managed so every value traces to a variable.
+      # (app/app.yaml keeps only the process command and user-auth scopes.)
+      config:
+        command: ['node', '--env-file-if-exists=.env', 'dist/server.js']
+        env:
+          - name: NODE_ENV
+            value: "production"
+          - name: DEMO_CATALOG
+            value: ${var.catalog}
+          - name: DEMO_SCHEMA
+            value: ${var.schema}
+          - name: DATABRICKS_WORKSPACE_ID
+            value: ${var.workspace_id}
+          - name: DATABRICKS_WAREHOUSE_ID
+            value_from: sql-warehouse
+          - name: WAREHOUSE_ID
+            value_from: sql-warehouse
+          - name: UC_IDENTITY_MODE
+            value: ${var.uc_identity_mode}
+          - name: LAKEBASE_ENABLED
+            value: ${var.lakebase_enabled}
+          - name: LAKEBASE_ENDPOINT
+            value: ${var.lakebase_endpoint}
+          - name: DBDEMOS_TRACKER_DISABLED
+            value: ${var.tracker_disabled}
       # All account users can open/run the app; they cannot edit or manage it.
       permissions:
         - level: CAN_USE
           group_name: account users
       user_api_scopes:
-        - serving.serving-endpoints
-        - ai-gateway
-        - dashboards.genie
         - sql
         - sql.statement-execution
         - postgres
@@ -126,17 +183,12 @@ resources:
           sql_warehouse:
             id: ${var.warehouse_id}
             permission: CAN_USE
-        - name: postgres
-          postgres:
-            branch: projects/${var.lakebase_project_slug}/branches/${var.lakebase_branch_id}
-            database: projects/${var.lakebase_project_slug}/branches/${var.lakebase_branch_id}/databases/${var.lakebase_database_id}
-            permission: CAN_CONNECT_AND_CREATE
 
-  # ── Setup job — fills the shells after bundle deploy ────────────────────
+  # ── Setup job — generates demo data + grants UC permissions to the App SP ──
   jobs:
     lineage_access_setup:
       name: "[${bundle.target}] Lineage & Access Setup"
-      description: "generate data → deploy genie + grant app SP → export resolved IDs"
+      description: "generate demo data + grant app SP Unity Catalog read privileges"
       tasks:
         - task_key: generate_data
           notebook_task:
@@ -146,16 +198,6 @@ resources:
               schema:  ${resources.schemas.lineage_access_schema.name}
           environment_key: sdk_default
 
-        - task_key: deploy_genie
-          depends_on: [{ task_key: generate_data }]
-          notebook_task:
-            notebook_path: ./src/deploy/deploy_genie.py
-            base_parameters:
-              catalog:      ${resources.schemas.lineage_access_schema.catalog_name}
-              schema:       ${resources.schemas.lineage_access_schema.name}
-              warehouse_id: ${var.warehouse_id}
-          environment_key: sdk_latest
-
         - task_key: grant_app_uc
           depends_on: [{ task_key: generate_data }]
           notebook_task:
@@ -164,19 +206,6 @@ resources:
               catalog:  ${resources.schemas.lineage_access_schema.catalog_name}
               schema:   ${resources.schemas.lineage_access_schema.name}
               app_name: ${var.app_name}
-          environment_key: sdk_latest
-
-        - task_key: export_resources
-          depends_on: [{ task_key: deploy_genie }, { task_key: grant_app_uc }]
-          notebook_task:
-            notebook_path: ./src/deploy/export_resources.py
-            base_parameters:
-              app_name:       ${var.app_name}
-              catalog:        ${resources.schemas.lineage_access_schema.catalog_name}
-              schema:         ${resources.schemas.lineage_access_schema.name}
-              dashboard_id:   ${resources.dashboards.lineage_access_dashboard.id}
-              warehouse_id:   ${var.warehouse_id}
-              genie_space_id: "{{tasks.deploy_genie.values.genie_space_id}}"
           environment_key: sdk_latest
 
       environments:

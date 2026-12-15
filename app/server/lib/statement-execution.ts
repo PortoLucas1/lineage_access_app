@@ -1,5 +1,5 @@
 import type { Request } from 'express';
-import { authHeaders } from './auth.js';
+import { identityAttempts, type IdentityAttempt } from './auth.js';
 
 type StatementResponse = {
   statement_id: string;
@@ -22,6 +22,16 @@ export function sqlLiteral(value: string): string {
   return value.replace(/'/g, "''");
 }
 
+/** Errors that mean "this identity can't read it" — worth retrying as the next identity. */
+function isPermissionError(error: unknown): boolean {
+  const message = error instanceof Error ? error.message : String(error);
+  return /\b(401|403)\b|PERMISSION|INSUFFICIENT|not authorized|does not have|access denied/i.test(message);
+}
+
+/**
+ * Runs a SQL statement through the identity policy (see lib/auth.ts). The first
+ * identity that is not denied wins; a permission failure moves to the next one.
+ */
 export async function executeStatement(
   req: Request,
   statement: string,
@@ -30,7 +40,28 @@ export async function executeStatement(
   const warehouseId = process.env.DATABRICKS_WAREHOUSE_ID;
   if (!warehouseId) throw new Error('DATABRICKS_WAREHOUSE_ID is not configured');
 
-  const headers = await authHeaders(req);
+  const attempts = await identityAttempts(req);
+  if (!attempts.length) throw new Error('No Databricks identity available for this request');
+  let lastError: unknown = null;
+  for (const attempt of attempts) {
+    try {
+      return await executeWith(attempt, warehouseId, statement, timeoutMs);
+    } catch (error) {
+      lastError = error;
+      if (!isPermissionError(error)) throw error;
+      console.warn(`[sql] ${attempt.label} identity lacks permission — trying next identity`);
+    }
+  }
+  throw lastError;
+}
+
+async function executeWith(
+  attempt: IdentityAttempt,
+  warehouseId: string,
+  statement: string,
+  timeoutMs: number,
+): Promise<unknown[][]> {
+  const headers = new Headers(attempt.headers);
   headers.set('Content-Type', 'application/json');
   const host = workspaceHost();
   const response = await fetch(`${host}/api/2.0/sql/statements`, {

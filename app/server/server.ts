@@ -439,7 +439,14 @@ const STARTUP_SAFE_PATHS = new Set([
 ]);
 const STARTUP_SAFE_PREFIXES = ['/api/log/', '/api/uc/'];
 
-let migrationsDone = false;
+// Lakebase is OPTIONAL. When LAKEBASE_ENABLED !== 'true' the app runs fully
+// off Unity Catalog (system tables + information_schema + live permissions):
+// no Postgres pool, no migrations gate, no Delta→Lakebase mirror. Lineage,
+// permissions and identity views keep working; only the activity feed and
+// the admin "reset demo" endpoint need Lakebase.
+const LAKEBASE_ENABLED = process.env.LAKEBASE_ENABLED === 'true';
+
+let migrationsDone = !LAKEBASE_ENABLED;
 let migrationsFailure: Error | null = null;
 // Resolved once migrations + sync complete; rejected on failure.
 // Re-assigned in the background-init block below; declared here so the
@@ -450,7 +457,7 @@ let migrationsReady: Promise<void> = new Promise(() => {
 
 // Drizzle handle — assigned in onPluginsReady once the lakebase pool exists,
 // read by both the route registrations and the background-init block.
-let db: ReturnType<typeof createDb>;
+let db: ReturnType<typeof createDb> | null = null;
 
 // No `const appkit =` — everything we need from the app is used inside
 // onPluginsReady (via its typed `appkit` param); the server auto-starts and
@@ -462,9 +469,9 @@ await createApp({
     // begins listening.
     server(),
     // The lakebase pool reads PGHOST/PGDATABASE/PGPORT/PGSSLMODE +
-    // LAKEBASE_* from env; no config needed here. (Pre-0.41 this passed
-    // branch/database to resolve resource bindings — those args were removed.)
-    lakebase(),
+    // LAKEBASE_* from env; no config needed here. Only attached when the
+    // deployment bound a Lakebase database (LAKEBASE_ENABLED=true).
+    ...(LAKEBASE_ENABLED ? [lakebase()] : []),
     analytics({}),
   ],
   // Runs after plugins are set up but BEFORE the server listens — the place
@@ -472,7 +479,12 @@ await createApp({
   // The server auto-starts when this returns; background init is launched
   // here as fire-and-forget (the /api gate awaits `migrationsReady`).
   onPluginsReady(appkit) {
-    db = createDb(appkit.lakebase.pool);
+    // Typed loosely on purpose: `lakebase` is only present when enabled.
+    const lakebasePool = (appkit as { lakebase?: { pool: Parameters<typeof createDb>[0] } }).lakebase?.pool;
+    db = lakebasePool ? createDb(lakebasePool) : null;
+    if (!db) {
+      console.log('[boot] Lakebase disabled (LAKEBASE_ENABLED != true) — UC-only mode; activity feed + reset are inert.');
+    }
     // Routes registered here (before the server listens). Inlined rather than
     // hoisted to a helper so `appkit` keeps its precise PluginMap<T> type —
     // a standalone param typed as the generic createApp return collapses
@@ -577,7 +589,7 @@ await createApp({
   );
     }); // end appkit.server.extend
 
-    startBackgroundInit();
+    if (db) startBackgroundInit();
   }, // end onPluginsReady
 });
 console.log(`[boot +${ms()}] Server listening — background init in progress…`);
@@ -591,7 +603,8 @@ console.log(`[boot +${ms()}] Server listening — background init in progress…
 function startBackgroundInit() {
 migrationsReady = (async () => {
   try {
-    const { syncError } = await runDbInit(db, appConfig.data, {
+    // startBackgroundInit is only called when Lakebase is bound (db !== null).
+    const { syncError } = await runDbInit(db!, appConfig.data, {
       runMigrations,
       syncFromDelta,
       onSyncError: (err) =>

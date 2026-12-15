@@ -101,59 +101,82 @@ Until External Lineage is registered in the workspace, the Hub can still draw th
 
 ### What you need
 
-- Databricks CLI **v0.283.0+**, authenticated to the target workspace
-- A running SQL warehouse
-- Node.js 20+ only if you will run the UI locally
-- Terraform 1.5+ only if you will manage the grant baseline
+- Databricks CLI (tested with **v1.17.0**), with a profile authenticated to the target workspace: `databricks auth login --host <workspace-url> --profile <PROFILE>`. Every command below passes `-p <PROFILE>`; nothing selects a profile automatically.
+- A SQL warehouse, and `CREATE SCHEMA` on the catalog you deploy into.
+- Node.js 20+ only if you run the UI locally.
+- `psql` only for the optional Lakebase path.
+- Terraform 1.5+ only if you manage the grant baseline.
 
-### Deploy to Databricks
+`workspace_id` is the number in the workspace URL (`?o=<id>`) or in the app URL (`…-<id>.<region>.databricksapps.com`).
 
-The Hub is a Databricks App, shipped as an Asset Bundle. Substitute your catalog, schema, warehouse, and app name.
+### Deploy (Unity Catalog only, recommended)
+
+The Hub is a Databricks App shipped as an Asset Bundle. `bundle deploy` builds the app locally (`app/scripts/build-app.sh`), then creates the demo schema, the setup job, and the app. Substitute your values:
 
 ```bash
-git clone <this-repo>
+git clone https://github.com/PortoLucas1/lineage_access_app.git
 cd lineage_access_app
+
+databricks bundle deploy -p <PROFILE> \
+  --var catalog=<CATALOG> \
+  --var warehouse_id=<WAREHOUSE_ID> \
+  --var workspace_id=<WORKSPACE_ID>
+
+databricks bundle run lineage_access_setup -p <PROFILE> \
+  --var catalog=<CATALOG> --var warehouse_id=<WAREHOUSE_ID> --var workspace_id=<WORKSPACE_ID>
+
+databricks bundle run lineage_access_app -p <PROFILE> \
+  --var catalog=<CATALOG> --var warehouse_id=<WAREHOUSE_ID> --var workspace_id=<WORKSPACE_ID>
 ```
 
-1. Create the Lakebase database the app uses for grant-review notes (once per workspace):
+What each step does:
 
-   ```bash
-   ./app/scripts/lakebase_setup_db.sh --db-name dbgen_lineage_access
-   ```
+1. **`bundle deploy`**: creates `<CATALOG>.lineage_access_demo` (override with `--var schema=…`), the setup job, and the app with its runtime env, bound to your SQL warehouse.
+2. **`lineage_access_setup`**: generates the demo lineage tables and grants the app's service principal `USE_CATALOG`, `BROWSE`, `USE_SCHEMA`, and `SELECT` on the demo schema. It also attempts `system` catalog reads for lineage. Re-run it only when you want the demo data regenerated.
+3. **`lineage_access_app`**: starts the app with the deployed code. Open it from **Compute → Apps**.
 
-2. Deploy the schema, app shell, and setup job:
+Optional variables: `app_name` (default `lineage-access-hub`), `uc_identity_mode` (see below), and `tracker_disabled` (see [Data collection](#data-collection)).
 
-   ```bash
-   databricks bundle deploy \
-     --var catalog=<YOUR_CATALOG> \
-     --var schema=<YOUR_SCHEMA> \
-     --var warehouse_id=<WAREHOUSE_ID> \
-     --var app_name=<YOUR_APP_NAME>
-   ```
+### Lakebase (optional)
 
-3. Run setup (Genie space, app service-principal grants, exported resource ids):
+Lakebase (Postgres) backs the activity feed and the Admin demo reset. The Hub works without it. Leave it off unless you need those features; it's off in the default `dev` target (`LAKEBASE_ENABLED=false`).
 
-   ```bash
-   databricks bundle run lineage_access_setup \
-     --var catalog=<YOUR_CATALOG> \
-     --var schema=<YOUR_SCHEMA> \
-     --var warehouse_id=<WAREHOUSE_ID>
-   ```
+To enable it, use the `dev-lakebase` target. It adds the Postgres binding and sets `LAKEBASE_ENABLED=true`:
 
-4. Grant the app on Lakebase, then write `app.yaml` and start the app:
+```bash
+# 1. Create the Lakebase project, branch, endpoint, and database (once per workspace).
+DATABRICKS_CONFIG_PROFILE=<PROFILE> ./app/scripts/lakebase_setup_db.sh \
+  --project-id lineage-access-hub --db-name lineage_access
 
-   ```bash
-   ./app/scripts/lakebase_grant_app_credential.sh \
-     --app-name <YOUR_APP_NAME> \
-     --project-id <YOUR_LAKEBASE_PROJECT> \
-     --db-name dbgen_lineage_access
+# 2. Deploy and set up with the Lakebase target.
+databricks bundle deploy -t dev-lakebase -p <PROFILE> \
+  --var catalog=<CATALOG> --var warehouse_id=<WAREHOUSE_ID> --var workspace_id=<WORKSPACE_ID>
+databricks bundle run lineage_access_setup -t dev-lakebase -p <PROFILE> \
+  --var catalog=<CATALOG> --var warehouse_id=<WAREHOUSE_ID> --var workspace_id=<WORKSPACE_ID>
 
-   ./app/scripts/finalize_app.sh
-   ```
+# 3. Let the app's service principal connect to the database (needs psql).
+./app/scripts/lakebase_grant_app_credential.sh \
+  --app-name lineage-access-hub --project-id lineage-access-hub --db-name lineage_access
 
-Set `DEMO_CATALOG` and `DEMO_SCHEMA` in the generated `app.yaml` to the catalog the explorer should open on. Do not commit that file — it is workspace-specific.
+# 4. Start the app.
+databricks bundle run lineage_access_app -t dev-lakebase -p <PROFILE> \
+  --var catalog=<CATALOG> --var warehouse_id=<WAREHOUSE_ID> --var workspace_id=<WORKSPACE_ID>
+```
 
-Full notes, re-runs, and teardown: [dab_instructions.md](./dab_instructions.md).
+Use the same `--project-id` and `--db-name` in steps 1 and 3. If you change `app_name`, pass the new name to step 3 as `--app-name`. Pick one target (`dev` or `dev-lakebase`) per app name, because they manage the same app.
+
+### Unity Catalog identity (`uc_identity_mode`)
+
+Unity Catalog reads (catalogs, lineage, grants, identities) can run as the app's service principal or as the signed-in user. The default is `app_then_user`: the app's service principal is tried first, and the user's own token (on-behalf-of) is used if the service principal lacks permission, so users see what they are allowed to see.
+
+| Mode | Order |
+|---|---|
+| `app_then_user` (default) | service principal, then signed-in user |
+| `user_then_app` | signed-in user, then service principal |
+| `user_only` | signed-in user only |
+| `app_only` | service principal only |
+
+Set it with `--var uc_identity_mode=<mode>`.
 
 ### First launch
 
@@ -201,7 +224,7 @@ npm install
 npm run dev
 ```
 
-Export `DATABRICKS_HOST`, `DATABRICKS_WAREHOUSE_ID`, `DEMO_CATALOG`, and `DEMO_SCHEMA` (or put them in `.env`). Open the printed local URL.
+Export `DATABRICKS_HOST`, `DATABRICKS_WAREHOUSE_ID`, `DEMO_CATALOG`, and `DEMO_SCHEMA` (or put them in `app/.env`; see `app/.env.template`). Optional: `UC_IDENTITY_MODE`, `LAKEBASE_ENABLED`. Open the printed local URL.
 
 ---
 
@@ -236,27 +259,28 @@ Details: [terraform/README.md](./terraform/README.md).
 
 ## Update the app (already deployed)
 
-`databricks bundle deploy` recreates the Unity Catalog schema. For Hub code changes only:
+For code changes, re-run deploy and then start the app again. The setup job is not needed unless you want the demo data regenerated:
 
 ```bash
-./app/scripts/build-app.sh
-databricks bundle sync -t prod --full --var warehouse_id=<WAREHOUSE_ID>
-databricks apps deploy <APP_NAME> --source-code-path <bundle-files>/app
+databricks bundle deploy -p <PROFILE> --var catalog=<CATALOG> --var warehouse_id=<WAREHOUSE_ID> --var workspace_id=<WORKSPACE_ID>
+databricks bundle run lineage_access_app -p <PROFILE> --var catalog=<CATALOG> --var warehouse_id=<WAREHOUSE_ID> --var workspace_id=<WORKSPACE_ID>
 ```
+
+Add `-t dev-lakebase` to both commands if you deployed with Lakebase.
 
 ## Data collection
 
-To improve users' experience and this asset's quality, the app reports a usage event when a page is opened. This information is captured for product improvement only, not for marketing purposes, and doesn't contain PII: the email of Databricks users is hashed, and nobody else's is sent. By using this asset, you consent to this data collection. If you wish to disable it, set the environment variable `DBDEMOS_TRACKER_DISABLED=1` (e.g. in `app.yaml`).
-
-The AI/BI dashboard also has one invisible tracking image on its first page with the same demo id (`lineage-access-hub-f52d`). To disable that, remove the `buildpad_tracking_pixel` widget from `dashboard/dashboard.json` / `src/dashboard/dashboard.json` and redeploy.
+To improve users' experience and this asset's quality, the app reports a usage event when a page is opened. This information is captured for product improvement only, not for marketing purposes, and doesn't contain PII: the email of Databricks users is hashed, and nobody else's is sent. By using this asset, you consent to this data collection. To disable it, deploy with `--var tracker_disabled=1`.
 
 ## Tests
 
 ```bash
 cd app
-npm test
 npm run typecheck
+npx vitest run
 ```
+
+`npm test` also runs the Playwright smoke test, which installs Chromium.
 
 ## Architecture
 

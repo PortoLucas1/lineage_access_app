@@ -9,11 +9,16 @@ import type { AppDb } from '../db/index.js';
  */
 export function registerActivityRoutes(
   app: Application,
-  deps: { db: AppDb },
+  deps: { db: AppDb | null },
 ): void {
   app.get('/api/activity/recent', async (req, res) => {
     const raw = Number(req.query.limit);
     const limit = Number.isFinite(raw) && raw >= 1 ? Math.min(Math.floor(raw), 100) : 20;
+    // Activity is stored in Lakebase; without it there is no feed to show.
+    if (!deps.db) {
+      res.json([]);
+      return;
+    }
     const events = await recentActivity(deps.db, limit);
     res.json(events);
   });

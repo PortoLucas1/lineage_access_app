@@ -4,7 +4,7 @@
   // ${VAR} / ${VAR:default} placeholders are substituted against process.env
   // BEFORE JSON parsing. So catalog/schema/resource-IDs live in env (one
   // source of truth), NOT as literals here — set them in `.env` (local dev +
-  // preview) or via the DAB (deployed; finalize_app.sh writes app.yaml's env).
+  // preview) or via the DAB (deployed; env comes from databricks.yml).
   //
   // CUSTOMIZE per demo: branding, assistantScript, and data.tables names.
 

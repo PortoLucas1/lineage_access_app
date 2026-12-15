@@ -11,10 +11,14 @@ type DataConfig = Parameters<typeof syncFromDelta>[1];
 
 export function registerAdminRoutes(
   app: Application,
-  deps: { db: AppDb; data: DataConfig | undefined },
+  deps: { db: AppDb | null; data: DataConfig | undefined },
 ): void {
   const { db, data } = deps;
   app.post('/api/admin/reset', async (_req, res) => {
+    if (!db) {
+      res.status(400).json({ error: 'Lakebase is not enabled for this deployment — nothing to reset.' });
+      return;
+    }
     await wipeMirroredTables(db);
     if (data) {
       await syncFromDelta(db, data, { forceIfAnyEmpty: true });

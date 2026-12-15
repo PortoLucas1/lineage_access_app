@@ -6,9 +6,10 @@
 #   ./scripts/lakebase_setup_db.sh --db-name <name> [--project-id <id>] [--branch-id <id>]
 #
 # Examples:
-#   ./scripts/lakebase_setup_db.sh --db-name dbgen_luxebeauty
-#       → uses shared `dbdemos-asset-generator` project; if it's full, falls
+#   ./scripts/lakebase_setup_db.sh --db-name lineage_access
+#       → uses the shared `lineage-access-hub` project; if it's full, falls
 #         back to `-2`, `-3`, ... up to `-9`. Branch defaults to `production`.
+#         Prefer passing --project-id explicitly so the project is predictable.
 #
 #   ./scripts/lakebase_setup_db.sh --db-name dbgen_luxebeauty --project-id my-private-project
 #       → dedicated project; fails loudly if full (no auto-fallback).
@@ -52,7 +53,7 @@ fi
 
 # When --project-id is omitted, use the shared default with auto-bump
 # fallback on capacity errors. When passed explicitly, fail loudly.
-SHARED_PROJECT_DEFAULT="dbdemos-asset-generator"
+SHARED_PROJECT_DEFAULT="lineage-access-hub"
 USE_SHARED_DEFAULT=false
 if [[ -z "$PROJECT_ID" ]]; then
     PROJECT_ID="$SHARED_PROJECT_DEFAULT"

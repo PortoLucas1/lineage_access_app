@@ -9,7 +9,7 @@
 # APIs only. Rather than hand-roll HTTP calls in Terraform, this shells out
 # (via local-exec) to app/scripts/register_external_lineage.py, which is
 # idempotent and uses the `databricks` CLI for auth — consistent with how the
-# repo's other one-off setup steps (finalize_app.sh, lakebase_setup_db.sh)
+# repo's other one-off setup steps (lakebase_setup_db.sh)
 # shell out to the CLI instead of hand-authenticating.
 #
 # This resource only runs when `manage_external_lineage = true`, mirroring the

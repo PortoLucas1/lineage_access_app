@@ -1,6 +1,6 @@
 import type { Request } from 'express';
 import type { GrantRow } from '../db/queries/lineage.js';
-import { appAuthHeaders } from '../lib/auth.js';
+import { fetchWithIdentityPolicy } from '../lib/auth.js';
 import { workspaceHost } from '../lib/statement-execution.js';
 import { getDeclaredManifest, privilegesForTable } from './declared-grants.js';
 
@@ -28,16 +28,16 @@ const TABLE_PRIVILEGES = new Set([
 ]);
 
 export async function getUcGrantComparison(
-  _req: Request,
+  req: Request,
   assetId: string,
 ): Promise<GrantRow[]> {
   const catalog = assetId.split('.')[0];
   if (!catalog) throw new Error('Unity Catalog asset id must be catalog.schema.table');
 
-  const headers = await appAuthHeaders();
-  const response = await fetch(
+  const { response } = await fetchWithIdentityPolicy(
+    req,
     `${workspaceHost()}/api/2.1/unity-catalog/effective-permissions/table/${encodeURIComponent(assetId)}`,
-    { headers, signal: AbortSignal.timeout(15_000) },
+    { timeoutMs: 15_000 },
   );
   if (!response.ok) {
     throw new Error(`Effective Permissions API returned ${response.status}: ${await response.text()}`);

@@ -1,61 +1,16 @@
-# Databricks App manifest — read by the runtime when the container starts.
-#
-# This is the TEMPLATE app.yaml. scripts/finalize_app.sh renders the deployed
-# app.yaml from it: keeps this header + command + scopes + binding-derived env,
-# and appends the plain-value env vars (DEMO_CATALOG, DASHBOARD_ID,
-# GENIE_SPACE_ID, …) harvested from the setup job's export_resources output.
-# Plain values live in exactly one place (finalize_app.sh), assembled after
-# the job runs — the bundle can't know the Genie/KA/MAS IDs at deploy time.
-# Binding-derived vars (DATABRICKS_WAREHOUSE_ID, LAKEBASE_ENDPOINT) stay here.
-#
-# Lifecycle on the Apps container (in order):
-#   1. `npm install` against the shipped lockfile.
-#   2. `npm run build` (no-op echo — real build runs locally via
-#      scripts/build-app.sh and dist/ ships via DAB sync.include).
-#   3. The `command:` below starts the server.
+# Databricks App runtime manifest. Runtime env vars are declared in the
+# bundle (databricks.yml → resources.apps.lineage_access_app.config.env) so
+# every value traces to a bundle variable. Only the process command and the
+# user-authorization scopes live here.
 
 command: ['node', '--env-file-if-exists=.env', 'dist/server.js']
 
-# Scopes minted into the user's OBO token (x-forwarded-access-token).
 user_authorization:
   scopes:
-    - model-serving      # OpenAI Agents loop hits /serving-endpoints/responses
-    - genie              # ask_data → Genie space
-    - sql                # warehouse-backed analytics queries
-    - postgres           # Lakebase pool
-    - ai-gateway         # AI Gateway routing for the Responses API
+    - sql
+    - sql.statement-execution
+    - postgres
     - catalog.catalogs:read
     - catalog.schemas:read
     - catalog.tables:read
     - workspace.workspace
-
-env:
-  - name: NODE_ENV
-    value: "production"
-  # Required by dbdemos-tracker (BuildPad). Apps docs say this is auto-injected,
-  # but if it's missing every APP-VIEW is silently skipped. Pin the workspace
-  # id from the app URL (…-1444828305810485.aws.databricksapps.com).
-  - name: DATABRICKS_WORKSPACE_ID
-    value: "1444828305810485"
-  - name: DATABRICKS_WAREHOUSE_ID
-    valueFrom: sql-warehouse
-  - name: WAREHOUSE_ID
-    valueFrom: sql-warehouse
-  - name: LAKEBASE_ENDPOINT
-    valueFrom: postgres
-  - name: DEMO_CATALOG
-    value: "porto_catalog"
-  - name: DEMO_SCHEMA
-    value: "dev_lucas_porto_lineage_access_demo"
-  - name: DASHBOARD_ID
-    value: "01f1e287a91a19a0a9abc27455781146"
-  - name: PIPELINE_ID
-    value: ""
-  - name: AGENT_MLFLOW_EXPERIMENT_PATH
-    value: "/Shared/solution_builder/dbgen-lineage-access-agent-traces"
-  - name: GENIE_SPACE_ID
-    value: "01f1e2880d441be98b2685e2c8cbcc05"
-  - name: KA_ENDPOINT_NAME
-    value: ""
-  - name: MAS_ENDPOINT_NAME
-    value: ""

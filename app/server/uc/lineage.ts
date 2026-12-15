@@ -9,6 +9,7 @@ import type {
   LineageNeighborhood,
 } from '../db/queries/lineage.js';
 
+const IDENT = /^[A-Za-z0-9_-]+$/;
 const FQN_PATTERN = /^([A-Za-z0-9_-]+)\.([A-Za-z0-9_-]+)\.([A-Za-z0-9_-]+)$/;
 
 export function isUcFullName(value: string): boolean {
@@ -37,6 +38,37 @@ export async function getUcAsset(req: Request, fullName: string): Promise<AssetR
       LIMIT 1`,
   );
   return rows[0] ? assetFromMetadata(rows[0]) : null;
+}
+
+/**
+ * UC-only asset catalog — used when Lakebase is disabled (no gold_assets mirror).
+ * Scoped to DEMO_CATALOG / DEMO_SCHEMA when set, otherwise the whole metastore
+ * the caller can see (information_schema only returns objects the caller can
+ * browse, so this is naturally permission-trimmed).
+ */
+export async function listUcAssets(
+  req: Request,
+  opts: { search?: string; type?: string; limit: number },
+): Promise<AssetRow[]> {
+  const catalog = process.env.DEMO_CATALOG ?? '';
+  const schema = process.env.DEMO_SCHEMA ?? '';
+  const preds: string[] = ["NOT STARTSWITH(table_name, '__materialization')"];
+  if (catalog && IDENT.test(catalog)) preds.push(`table_catalog = '${sqlLiteral(catalog)}'`);
+  if (schema && IDENT.test(schema)) preds.push(`table_schema = '${sqlLiteral(schema)}'`);
+  const term = sqlLiteral((opts.search ?? '').trim().toLowerCase());
+  if (term) {
+    preds.push(`LOWER(CONCAT(table_catalog, '.', table_schema, '.', table_name)) LIKE '%${term}%'`);
+  }
+  const rows = await executeStatement(
+    req,
+    `SELECT table_catalog, table_schema, table_name, table_type, table_owner
+       FROM system.information_schema.tables
+      WHERE ${preds.join('\n        AND ')}
+      ORDER BY table_catalog, table_schema, table_name
+      LIMIT ${Math.min(Math.max(opts.limit, 1), 2000)}`,
+  );
+  const assets = rows.map((row) => assetFromMetadata(row));
+  return opts.type ? assets.filter((a) => a.assetType === opts.type) : assets;
 }
 
 export async function getUcLineageNeighborhood(

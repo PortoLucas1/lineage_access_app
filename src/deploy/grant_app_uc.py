@@ -2,15 +2,14 @@
 """
 Grant the App's service principal UC read privileges — DAB setup-job task.
 
-The Lineage & Access Console reads the gold_* tables via SQL warehouse (Delta →
-Lakebase sync + analytics charts). Without these grants the app's first data
-query crashes with INSUFFICIENT_PERMISSIONS: USE CATALOG.
-
 Granted to the app SP:
-  - USE_CATALOG on the catalog
-  - USE_SCHEMA + SELECT on the schema (covers every gold_*/raw_* read)
+  - USE_CATALOG + BROWSE on the target catalog (BROWSE lets the SP inspect
+    catalog/schema/table metadata and effective permissions)
+  - USE_SCHEMA + SELECT on the target schema (covers every gold_*/raw_* read)
+  - Best-effort USE_SCHEMA + SELECT on system.access (table_lineage /
+    column_lineage). If the deployer isn't a metastore admin this logs a
+    warning and continues — the app falls back to the viewing user's OBO token.
 
-No volumes or ML model in this demo, so no READ_VOLUME / EXECUTE grants.
 Idempotent — repeated grants no-op.
 
 Parameters: catalog, schema, app_name
@@ -39,12 +38,26 @@ print(f"App SP: {sp_client_id}")
 
 # COMMAND ----------
 
-grants = [
-    f"GRANT USE_CATALOG ON CATALOG {catalog} TO `{sp_client_id}`",
-    f"GRANT USE_SCHEMA, SELECT ON SCHEMA {catalog}.{schema} TO `{sp_client_id}`",
+required_grants = [
+    f"GRANT USE_CATALOG, BROWSE ON CATALOG `{catalog}` TO `{sp_client_id}`",
+    f"GRANT USE_SCHEMA, SELECT ON SCHEMA `{catalog}`.`{schema}` TO `{sp_client_id}`",
 ]
-for stmt in grants:
+for stmt in required_grants:
     print(f"  {stmt}")
     spark.sql(stmt)
+
+# Best-effort: system.access holds table_lineage and column_lineage.
+# Requires metastore admin; if the deployer lacks it, the app's identity
+# policy (UC_IDENTITY_MODE=app_then_user) falls back to the viewer's OBO token.
+optional_grants = [
+    f"GRANT USE_CATALOG ON CATALOG system TO `{sp_client_id}`",
+    f"GRANT USE_SCHEMA, SELECT ON SCHEMA system.access TO `{sp_client_id}`",
+]
+for stmt in optional_grants:
+    try:
+        print(f"  [optional] {stmt}")
+        spark.sql(stmt)
+    except Exception as exc:
+        print(f"  [optional] skipped ({exc}) — viewer OBO token will be used as fallback.")
 
 print("Grants applied.")

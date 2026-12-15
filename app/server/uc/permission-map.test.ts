@@ -2,14 +2,18 @@ import type { Request } from 'express';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
-  appAuthHeaders: vi.fn(
-    () => Promise.resolve(new Headers({ Authorization: 'Bearer app-sp-token' })),
-  ),
+  fetchWithIdentityPolicy: vi.fn(async (_req: unknown, url: string) => ({
+    response: await fetch(url, {
+      headers: new Headers({ Authorization: 'Bearer app-sp-token' }),
+      signal: AbortSignal.timeout(15_000),
+    }),
+    identity: 'app' as const,
+  })),
   executeStatement: vi.fn(() => Promise.resolve([] as unknown[][])),
 }));
 
 vi.mock('../lib/auth.js', () => ({
-  appAuthHeaders: mocks.appAuthHeaders,
+  fetchWithIdentityPolicy: mocks.fetchWithIdentityPolicy,
 }));
 
 vi.mock('../lib/statement-execution.js', () => ({
@@ -96,7 +100,7 @@ describe('getPermissionMap', () => {
       'user',
     );
 
-    expect(mocks.appAuthHeaders).toHaveBeenCalledOnce();
+    expect(mocks.fetchWithIdentityPolicy).toHaveBeenCalledOnce();
     expect(fetchMock).toHaveBeenCalledOnce();
     const [url, init] = fetchMock.mock.calls[0];
     expect(url).toContain(

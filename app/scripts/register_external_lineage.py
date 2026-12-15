@@ -17,7 +17,7 @@ This is invoked from terraform/external_lineage.tf via a `local-exec`
 provisioner (gated behind `manage_external_lineage`, default false) — the
 Databricks Terraform provider has no native resource for this yet, so
 Terraform shells out to this script instead, exactly the way the repo's other
-one-off setup scripts (app/scripts/finalize_app.sh, lakebase_setup_db.sh) shell
+one-off setup scripts (app/scripts/lakebase_setup_db.sh) shell
 out to the `databricks` CLI rather than hand-authenticating.
 
 Deliberately NOT done here: pushing the `access` list from external-bi.json

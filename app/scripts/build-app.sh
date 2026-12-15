@@ -44,6 +44,11 @@ npm install --include=dev
 echo "[build-app] generating Drizzle migrations (db:generate)…"
 npm run db:generate
 
+# AppKit typegen (was a postinstall/prebuild hook; now explicit so the Apps
+# container never has to run codegen — its install ignores scripts by design).
+echo "[build-app] generating AppKit types (typegen)…"
+npm run typegen
+
 echo "[build-app] building server + client…"
 npm run build:source
 

@@ -12,11 +12,9 @@ import { getCurrentUserInfo } from '../lib/user.js';
 type Deps = {
   appConfig: {
     mlflowExperimentId?: string;
-    dashboardId: string;
     /** Optional workspace resource ids exposed by /api/resources. */
     pipelineId?: string;
     warehouseId?: string;
-    genieSpaceId?: string;
     masEndpointName?: string;
     kaEndpointName?: string;
     lakebaseProjectId?: string;
@@ -77,14 +75,6 @@ function buildResources(
     : '';
 
   return {
-    dashboard: {
-      id: cfg.dashboardId ?? '',
-      url: composeUrl(host, '/dashboardsv3/', cfg.dashboardId),
-    },
-    genie: {
-      id: cfg.genieSpaceId ?? '',
-      url: composeUrl(host, '/genie/rooms/', cfg.genieSpaceId),
-    },
     pipeline: {
       id: cfg.pipelineId ?? '',
       url: composeUrl(host, '/pipelines/', cfg.pipelineId),
@@ -148,7 +138,6 @@ export function registerConfigRoutes(app: Application, deps: Deps): void {
     res.json({
       mlflowExperimentId: appConfig.mlflowExperimentId ?? null,
       agentMlflowExperimentId: getAgentExperimentId(),
-      dashboardId: appConfig.dashboardId,
       branding: appConfig.branding,
       ucExplorer: appConfig.ucExplorer ?? {
         defaultCatalog: '',
